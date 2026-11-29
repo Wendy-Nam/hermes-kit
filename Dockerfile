@@ -25,6 +25,20 @@ with tarfile.open(fileobj=io.BytesIO(blob)) as t:
 os.chmod("/usr/local/bin/rtk", 0o755)
 EOF
 
+# Voice + search runtime deps the upstream image leaves out:
+#   - libopus0: discord.py needs it to encode voice; without it /call joins but plays nothing.
+#   - edge-tts, ddgs: upstream optional extras (free TTS default, keyless web search). The venv has
+#     no pip, so install with the bundled uv at the versions upstream pins in its own pyproject.
+# Baked into the image so they survive container re-creation (in-container installs do not).
+RUN set -eu; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libopus0; \
+    rm -rf /var/lib/apt/lists/*; \
+    UV="$(ls -d /opt/hermes/tools/uv-*/uv | head -1)"; \
+    PINS="$(/opt/hermes/.venv/bin/python -c 'import tomllib; x = tomllib.load(open("/opt/hermes/pyproject.toml", "rb"))["project"]["optional-dependencies"]; print(" ".join(x["edge-tts"] + x["ddgs"]))')"; \
+    "$UV" pip install --python /opt/hermes/.venv/bin/python --no-cache $PINS; \
+    /opt/hermes/.venv/bin/python -c 'import discord.opus as o, edge_tts, ddgs; o._load_default(); assert o.is_loaded(), "libopus not loadable"; print("voice deps ok")'
+
 # Patches fail the build when an anchor no longer matches = base version drift.
 # The import checks run against a throwaway HERMES_HOME: importing Hermes creates state dirs, and
 # anything left in /opt/data here would be copied (root-owned) into every new volume and break boot.
