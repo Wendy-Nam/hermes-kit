@@ -27,17 +27,28 @@ EOF
 
 # Voice + search runtime deps the upstream image leaves out:
 #   - libopus0: discord.py needs it to encode voice; without it /call joins but plays nothing.
-#   - edge-tts, ddgs: upstream optional extras (free TTS default, keyless web search). The venv has
-#     no pip, so install with the bundled uv at the versions upstream pins in its own pyproject.
-# Baked into the image so they survive container re-creation (in-container installs do not).
+#   - edge-tts, ddgs: upstream optional extras (free TTS default; seed/config-overlay.yaml's
+#     web.search_backend). Upstream seals the venv and records its extras as the PM "selection"
+#     (tools/facts.json). Any later on-demand extra builds a volume generation from that
+#     selection, so packages pip-installed beside it would silently vanish. Rebuild the venv the
+#     way upstream's Dockerfile does, with these two extras added to the recorded selection,
+#     then re-bind the source (docker.build_agent) and repeat upstream's lock/permission cleanup.
 RUN set -eu; \
     apt-get update; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libopus0; \
     rm -rf /var/lib/apt/lists/*; \
-    UV="$(ls -d /opt/hermes/tools/uv-*/uv | head -1)"; \
-    PINS="$(/opt/hermes/.venv/bin/python -c 'import tomllib; x = tomllib.load(open("/opt/hermes/pyproject.toml", "rb"))["project"]["optional-dependencies"]; print(" ".join(x["edge-tts"] + x["ddgs"]))')"; \
-    "$UV" pip install --python /opt/hermes/.venv/bin/python --no-cache $PINS; \
-    /opt/hermes/.venv/bin/python -c 'import discord.opus as o, edge_tts, ddgs; o._load_default(); assert o.is_loaded(), "libopus not loadable"; print("voice deps ok")'
+    export HERMES_HOME=/tmp/kit-build-home HOME=/tmp/kit-build-home; mkdir -p /tmp/kit-build-home; \
+    cd /opt/hermes; \
+    EXTRAS="$(.venv/bin/python -c 'import json; e = json.load(open("tools/facts.json"))["packages"]["venv"]["extras"]; print(" ".join("--extra " + x for x in sorted(set(e) | {"edge-tts", "ddgs"})))')"; \
+    mv .venv /tmp/venv.upstream; \
+    python3 -m pm.build_env --source /opt/hermes --python /usr/local/bin/python3 --cache /opt/hermes/uv-cache \
+      --out /opt/hermes/.venv --no-install-project --sealed --record-selection $EXTRAS; \
+    .venv/bin/python -m docker.build_agent; \
+    rm -rf /tmp/venv.upstream; \
+    chmod 0644 tools/facts.json; rm -f .venv/.lock pm-runtime/.lock; \
+    find uv-cache ! -type l -perm -0002 -exec chmod o-w {} +; \
+    .venv/bin/python -c 'import json, discord.opus as o, edge_tts, ddgs, gateway.run; o._load_default(); assert o.is_loaded(), "libopus not loadable"; s = json.load(open("tools/facts.json"))["packages"]["venv"]["extras"]; assert {"edge-tts", "ddgs"} <= set(s), s; print("voice deps ok:", s)'; \
+    rm -rf /tmp/kit-build-home
 
 # Patches fail the build when an anchor no longer matches = base version drift.
 # The import checks run against a throwaway HERMES_HOME: importing Hermes creates state dirs, and

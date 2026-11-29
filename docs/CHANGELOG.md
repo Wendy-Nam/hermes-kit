@@ -42,7 +42,7 @@
   - 로컬 VPS 또는 원격 SSH(`--ssh user@host`)에서 `install`, `migrate`, `preset`, `verify`를 한 번에 수행하며 기존 컨테이너 데이터와 설정을 안전하게 백업·보존합니다.
 - **음성·검색 런타임 의존성을 이미지에 포함**
   - 업스트림 `hermes-agent:v0.23.3` 이미지에는 `libopus`가 없어 `/call`로 음성 채널에 들어가도 소리가 나지 않았습니다. 이미지 빌드 때 `libopus0`를 설치하고 `discord.opus` 로드를 빌드 단계에서 검사합니다.
-  - 무료 TTS 기본값 `edge-tts`와 키 없는 검색 `ddgs`도 업스트림에서는 선택 extra라 빠져 있었습니다. 업스트림 `pyproject.toml`에 고정된 버전 그대로 번들 `uv`로 설치합니다. 컨테이너 안에서 직접 설치한 패키지는 컨테이너를 다시 만들면 사라지므로 이미지에 포함했습니다.
+  - 무료 TTS 기본값 `edge-tts`와 키트 기본 검색 백엔드 `ddgs`(`web.search_backend: ddgs`)도 업스트림에서는 선택 extra라 빠져 있었습니다. 업스트림 Dockerfile과 같은 `pm.build_env --sealed --record-selection`으로 venv를 다시 빌드해 두 extra를 공식 selection(`tools/facts.json`)에 기록합니다. pip로 venv에 따로 넣으면 나중에 다른 extra가 볼륨에 lazy install될 때 만들어지는 generation에서 빠지기 때문입니다. 공식 이미지와 비교해 추가된 패키지는 `edge-tts`, `ddgs`, `primp`, `tabulate` 4개뿐이고 기존 156개 패키지 버전은 그대로입니다.
 - **배포 CLI 수정 — 컨테이너 오탐·OmniRoute 빈 볼륨 문제**
   - Hermes 자동 탐지가 이름/이미지에 `hermes`가 들어간 첫 컨테이너를 고르던 탓에 `hermes-kit:omniroute-*` 이미지나 `hermes-kit-syncthing-*` 컨테이너를 본체로 오인하던 문제를 고쳤습니다. 이제 OmniRoute·Syncthing을 제외하고 `/opt/hermes/.venv`가 있는 컨테이너만 후보로 삼으며, 후보가 여럿이면 추측하지 않고 `--container`를 요구합니다.
   - `--omniroute-volume <이름>`(또는 `KIT_OMNIROUTE_VOLUME`)으로 이관한 OmniRoute 데이터 볼륨을 external로 명시 연결합니다. OmniRoute 볼륨이 여러 개면 자동 선택하지 않고 멈추며, 지정한 볼륨이 없으면 빈 볼륨을 만들지 않습니다. 기존 OmniRoute 컨테이너의 compose 프로젝트를 재사용해 중복 기동을 막습니다.
